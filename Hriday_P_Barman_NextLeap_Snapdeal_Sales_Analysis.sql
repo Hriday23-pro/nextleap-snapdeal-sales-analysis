@@ -8,6 +8,8 @@
 -- STEP 0: Make the tables
 ------------------------------------------------------------
 
+-- run this line on its own first,
+-- then open a new query window connected to snapdeal and run everything below
 create database snapdeal;
 
 drop table if exists order_details, order_list, sales_target;
@@ -47,11 +49,14 @@ create table sales_target (
 ------------------------------------------------------------
 
 -- how many orders, order lines, customers, and which dates
+-- there is no customer id, and the same first name shows up in many cities
+-- (for example 5 different Shreyas in 5 states), so a customer = name + city
 select
     (select count(*) from order_list) as orders,
     (select count(distinct order_id) from order_list) as unique_orders,
     (select count(*) from order_details) as order_lines,
-    (select count(distinct customer_name) from order_list) as customers,
+    (select count(distinct customer_name) from order_list) as customer_names,
+    (select count(distinct (customer_name, city)) from order_list) as customers,
     (select min(order_date) from order_list) as first_order,
     (select max(order_date) from order_list) as last_order;
 
@@ -96,26 +101,29 @@ order by total_sales desc;
 ------------------------------------------------------------
 -- Q1: Top 3 customers in each region by total sales
 -- rank() gives the same rank when two customers have the same sales
+-- customer = name + city
 ------------------------------------------------------------
 
 with customer_sales as (
     select
         o.customer_name,
+        o.city,
         o.region,
         sum(d.amount) as total_sales
     from order_list o
     join order_details d on d.order_id = o.order_id
-    group by o.customer_name, o.region
+    group by o.customer_name, o.city, o.region
 ),
 ranked as (
     select
         customer_name,
+        city,
         region,
         total_sales,
         rank() over (partition by region order by total_sales desc) as sales_rank
     from customer_sales
 )
-select customer_name, region, total_sales, sales_rank
+select customer_name, city, region, total_sales, sales_rank
 from ranked
 where sales_rank <= 3
 order by region, sales_rank;
@@ -226,25 +234,28 @@ order by quarter;
 ------------------------------------------------------------
 -- Q4: How often each customer orders in each year, and the top 5
 -- year = calendar year (2018 has Apr-Dec, 2019 has Jan-Mar)
+-- customer = name + city
 ------------------------------------------------------------
 
 with customer_orders as (
     select
         customer_name,
+        city,
         extract(year from order_date)::int as year,
         count(distinct order_id) as total_orders
     from order_list
-    group by customer_name, extract(year from order_date)
+    group by customer_name, city, extract(year from order_date)
 ),
 ranked as (
     select
         customer_name,
+        city,
         year,
         total_orders,
         rank() over (partition by year order by total_orders desc) as order_rank
     from customer_orders
 )
-select customer_name, year, total_orders, order_rank
+select customer_name, city, year, total_orders, order_rank
 from ranked
 where order_rank <= 5
 order by year, order_rank, customer_name;
@@ -254,18 +265,20 @@ order by year, order_rank, customer_name;
 with customer_orders as (
     select
         customer_name,
+        city,
         count(distinct order_id) as total_orders
     from order_list
-    group by customer_name
+    group by customer_name, city
 ),
 ranked as (
     select
         customer_name,
+        city,
         total_orders,
         rank() over (order by total_orders desc) as order_rank
     from customer_orders
 )
-select customer_name, total_orders, order_rank
+select customer_name, city, total_orders, order_rank
 from ranked
 where order_rank <= 5
 order by order_rank, customer_name;
@@ -275,9 +288,9 @@ select
     total_orders,
     count(*) as customers
 from (
-    select customer_name, count(distinct order_id) as total_orders
+    select customer_name, city, count(distinct order_id) as total_orders
     from order_list
-    group by customer_name
+    group by customer_name, city
 ) t
 group by total_orders
 order by total_orders;
@@ -304,12 +317,14 @@ select
 from region_sales
 order by region, sales_rank;
 
--- only the number 1 product in each region
+-- top 3 products in each region, with their profit in that region
+-- a big seller is not always a profitable one
 with region_sales as (
     select
         d.sub_category,
         o.region,
-        sum(d.amount) as total_sales
+        sum(d.amount) as total_sales,
+        sum(d.profit) as total_profit
     from order_list o
     join order_details d on d.order_id = o.order_id
     group by d.sub_category, o.region
@@ -319,13 +334,20 @@ ranked as (
         sub_category,
         region,
         total_sales,
+        total_profit,
         rank() over (partition by region order by total_sales desc) as sales_rank
     from region_sales
 )
-select sub_category, region, total_sales
+select
+    region,
+    sales_rank,
+    sub_category,
+    total_sales,
+    total_profit,
+    round(100.0 * total_profit / total_sales, 1) as profit_margin_pct
 from ranked
-where sales_rank = 1
-order by total_sales desc;
+where sales_rank <= 3
+order by region, sales_rank;
 
 
 ------------------------------------------------------------
